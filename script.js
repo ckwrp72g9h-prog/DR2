@@ -11,10 +11,8 @@ const CFG={
   parMult:.9, timeBonus:.1, bothBonus:.25, // par tightening; bonus for under par; for perfect and under par (not added to the others)
   // Street View: line across the road, each way
   arriveM:25,                      // full marks within this distance
-  zoneFrac:.2, zoneMinM:100,       // zone radius: share of leg distance, with a minimum
-  zoneOffsetFrac:.4,               // how far the target can sit from the zone centre
   walkMps:1.2, climbM:7,            // walking speed; extra metres of effort per metre climbed
-  limitFactor:2, latePenalty:.5, mPerPt:5, t1:500, t2:1000, t3:2000,
+  limitFactor:2, latePenalty:.5, mPerPt:5,
   detourN:2, detourR:40, detourOff:.2, detourCost:.2,
   svM:50, breakM:20,                          // Street View unlocks inside this distance
   panoM:40,
@@ -23,17 +21,10 @@ const CFG={
   lightRedM:150, lightGreenM:75,   // light: red beyond the first, green inside the second, else orange
   blinkFastMs:350, blinkSlowMs:1800, blinkSolidM:12 // under about 3 flashes a second
 };
-const TIERS=[{m:500,name:'Short'},{m:1000,name:'Medium'},{m:2000,name:'Long'}];
 const maxFor=D=>Math.round(D/CFG.mPerPt);   // max points: 1 per 5 m of straight-line distance
 const parFor=D=>Math.round(Math.max(120,Math.round(D*1.3/CFG.walkMps/60)*60)*CFG.parMult); // par seconds: 1.3x detour at 1.2 m/s
 const roundCfg=()=>({latePenalty:CFG.latePenalty,detourCost:CFG.detourCost,timeBonus:CFG.timeBonus,bothBonus:CFG.bothBonus}); // fixed when a round starts
 const timeMult=(t,par,limit,pen)=>t<=par?1:Math.max(1-pen,1-pen*(t-par)/(limit-par)); // bonuses for being under par are added in finish()
-const WEDGE_HALF_DEG=45;           // journey legs: each direction option is a 90 degree wedge (axis plus or minus this)
-const ORIGIN_MIN_M=100;            // within this of the origin, "closer" and "around" have no meaning
-const CORR_MIN_M=150;              // ground within this distance of the walked trail counts as explored
-const CORR_MAX_M=300;              // the distance widens by CORR_GAP_FRAC x the length of an untracked gap, up to this
-const CORR_GAP_FRAC=.15;
-const OVERLAP_WARN=.5;             // warn when the chosen "around" side is more than this fraction explored
 const FIX_OK_ACC_M=65;             // a fix must be this accurate to change stage
 const FIX_MAX_ACC_M=100;           // fixes worse than this are ignored entirely
 const FIX_STALE_MS=30000;          // stage changes ignore fixes older than this
@@ -68,39 +59,8 @@ function getFix(){return new Promise((res,rej)=>{
   setTimeout(()=>end(best,new Error('No GPS fix. Move somewhere with a clearer sky view and try again.')),15000);
 });}
 
-/* ---------- journey: wedges and explored ground ---------- */
-// JOURNEY-BLOCK-START
-const angDiff=(a,b)=>Math.abs(((a-b)%360+540)%360-180);   // smallest angle between two bearings, degrees
-const toXY=(p,o)=>({x:rad(p.lng-o.lng)*Math.cos(rad(o.lat))*6371000,y:rad(p.lat-o.lat)*6371000}); // metres east/north of o
-function segDist(p,a,b){
-  const dx=b.x-a.x,dy=b.y-a.y,l2=dx*dx+dy*dy;
-  let t=l2?((p.x-a.x)*dx+(p.y-a.y)*dy)/l2:0;t=Math.max(0,Math.min(1,t));
-  return Math.hypot(p.x-(a.x+t*dx),p.y-(a.y+t*dy));
-}
-// Every walked segment of the journey so far, in metres around ref, with its corridor radius.
-// Fixes are joined by straight lines within a leg only; a stretch with no tracking (screen off) gets a wider corridor.
-function trailSegs(ref){
-  const segs=[];
-  for(const leg of S.journey.legs){
-    const P=leg.path;
-    if(P.length===1){const a=toXY(P[0],ref);segs.push({a,b:a,w:CORR_MIN_M});}
-    for(let i=1;i<P.length;i++){
-      const u=P[i-1],v=P[i],len=dist(u,v),lost=(v.t-u.t)>GAP_MS&&len>40; // same test as the dotted lines on the result map
-      segs.push({a:toXY(u,ref),b:toXY(v,ref),w:lost?Math.min(CORR_MAX_M,CORR_MIN_M+CORR_GAP_FRAC*len):CORR_MIN_M});
-    }
-  }
-  return segs;
-}
-const isCovered=(p,segs)=>segs.some(g=>segDist(p,g.a,g.b)<=g.w);
-// "Around": sample each side wedge at half, three-quarters and full leg distance, and choose the less-covered side.
-// Left = counterclockwise around the origin, right = clockwise (facing away from the origin).
-function pickSide(D,b0,segs){
-  const score=axis=>{let n=0,c=0;for(const f of[.5,.75,1])for(const off of[-40,-20,0,20,40]){const b=rad(axis+off),r=f*D;n++;if(isCovered({x:r*Math.sin(b),y:r*Math.cos(b)},segs))c++;}return c/n;};
-  const L=score(b0-90),R=score(b0+90);
-  const side=L===R?(Math.random()<.5?'left':'right'):(L<R?'left':'right');
-  return{side,ov:Math.min(L,R),other:side==='left'?'right':'left'};
-}
-// JOURNEY-BLOCK-END
+// metres east/north of o
+const toXY=(p,o)=>({x:rad(p.lng-o.lng)*Math.cos(rad(o.lat))*6371000,y:rad(p.lat-o.lat)*6371000});
 
 /* ---------- target picking (snaps to walkable OpenStreetMap nodes) ---------- */
 const OVERPASS=['https://overpass-api.de/api/interpreter','https://overpass.private.coffee/api/interpreter','https://overpass.openstreetmap.fr/api/interpreter','https://maps.mail.ru/osm/tools/overpass/api/interpreter','https://overpass.kumi.systems/api/interpreter'];
@@ -156,27 +116,6 @@ async function snap(s,raw,around,max){
 async function reachable(s,q){
   try{const r=await route(s,q);return!!r&&dist(r.path[r.path.length-1],q)<=30;}catch(e){return true;}
 }
-// spec (journey legs only): {axis, accept(node), covered(node)}. axis = wedge centre bearing in degrees (null = any direction).
-// Returns {p, overlapped} or null. overlapped=true means only already-explored ground was found.
-async function pickTarget(s,D,streetView,spec){
-  spec=spec||{};
-  const tries=streetView||spec.axis!=null?3:2;
-  const fits=p=>{const d=dist(s,p);return d>D*.75&&d<D*1.25&&(!spec.accept||spec.accept(p));};
-  const usable=async p=>{
-    if(!streetView)return p;
-    const q=await panoAt(p);
-    return q&&fits(q)&&await reachable(s,q)?q:null;
-  };
-  let fallback=null;
-  for(let attempt=0;attempt<tries;attempt++){  // automatic redraws before giving up
-    const cands=Array.from({length:10},()=>dest(s,spec.axis!=null?rad(spec.axis+(Math.random()*2-1)*(WEDGE_HALF_DEG-5)):Math.random()*2*Math.PI,D));
-    const ok=streetView?cands:(await snap(s,cands,120,200)).filter(p=>p&&fits(p));
-    for(const p of spec.covered?ok.filter(p=>!spec.covered(p)):ok){const q=await usable(p);if(q&&(!spec.covered||!spec.covered(q)))return{p:q,overlapped:false};}
-    if(!fallback&&spec.covered)for(const p of ok){const q=await usable(p);if(q){fallback=q;break;}}
-  }
-  return fallback?{p:fallback,overlapped:true}:null;
-}
-
 /* ---------- maps ---------- */
 const ll=p=>({lat:p.lat,lng:p.lng});   // Google rejects points with extra properties
 async function mkMap(id){
@@ -249,17 +188,16 @@ async function plan(a,b,D,via){
 
 /* ---------- options, settings, detours ---------- */
 // [key, label, step, unit]; a % unit means the stored share is shown times 100
-const GROUPS=[['Zone',0,[['zoneFrac','Size, of distance',5,'%'],['zoneMinM','Smallest size',10,'m'],['zoneOffsetFrac','Off-centre, of radius',5,'%']]],
-['Detours',0,[['detourN','How many',1,''],['detourR','Radius',5,'m'],['detourOff','Sideways offset',5,'%'],['detourCost','Cost of a miss',5,'%']]],
+const GROUPS=[['Detours',0,[['detourN','How many',1,''],['detourR','Radius',5,'m'],['detourOff','Sideways offset',5,'%'],['detourCost','Cost of a miss',5,'%']]],
 ['Light',1,[['lightRedM','Red beyond',10,'m'],['lightGreenM','Green within',5,'m'],['blinkFastMs','Fast flash',50,'ms'],['blinkSlowMs','Slow flash',100,'ms'],['blinkSolidM','Solid within',1,'m']]],
 ['Street View',1,[['svM','Opens within',5,'m'],['lineM','Road line, each way',1,'m'],['perfectM','Perfect within',1,'m'],['perfectBonus','Perfect bonus',5,'%']]],
 ['Finishing',1,[['breakM','Break circle radius',5,'m'],['arriveM','Full marks within, no Street View',5,'m'],['homeArriveM','Home finishes within',5,'m'],['homeAccM','Home GPS accuracy',5,'m']]],
 ['Time and points',0,[['parMult','Time multiplier',5,'%'],['timeBonus','Under-time bonus',5,'%'],['bothBonus','Perfect and under time',5,'%'],['walkMps','Walking speed',.1,'m/s'],['climbM','Effort per metre climbed',1,'m'],['limitFactor','Time limit, × par',.5,''],['latePenalty','Largest late penalty',5,'%'],['mPerPt','Metres per point',1,'m']]],
-['Distances',0,[['t1','Short',100,'m'],['t2','Medium',100,'m'],['t3','Long',100,'m'],['panoM','Imagery search radius',5,'m']]]];
+['Imagery',0,[['panoM','Imagery search radius',5,'m']]]];
 const FLD=Object.fromEntries(GROUPS.flatMap(g=>g[2]).map(x=>[x[0],x]));
-const DEF={...CFG},ZERO=['lineM','perfectBonus','timeBonus','bothBonus','zoneFrac','zoneOffsetFrac','detourOff','detourCost','climbM','latePenalty','detourN'];
+const DEF={...CFG},ZERO=['lineM','perfectBonus','timeBonus','bothBonus','detourOff','detourCost','climbM','latePenalty','detourN'];
 const PRESET={classic:{dest:'pin',sv:false,det:false,timed:true},staged:{dest:'zone',sv:true,det:false,timed:true}};
-function applyCfg(){Object.assign(CFG,DEF,S.cfg);TIERS.forEach((t,i)=>t.m=CFG['t'+(i+1)]);}
+function applyCfg(){Object.assign(CFG,DEF,S.cfg);}
 function setVal(k,v){
   v=+v.toFixed(4);
   if(!(v>=0&&(v>0||ZERO.includes(k)))||(k==='limitFactor'&&v<=1)||(k==='detourN'&&(v>6||v%1))||(k==='lightGreenM'&&v>CFG.lightRedM)||(k==='lightRedM'&&v<CFG.lightGreenM))return;
@@ -319,7 +257,7 @@ async function makeDetours(s,end,zone){
   const L=dist(s,end),span=Math.max(0,L-(zone?zone+CFG.detourR:0)),b=rad(bearing(s,end)),out=[];
   const raw=Array.from({length:CFG.detourN},(_,i)=>dest(dest(s,b,span*(i+1)/(CFG.detourN+1)),b+(i%2?-1:1)*Math.PI/2,L*CFG.detourOff));
   const spots=await snap(s,raw,150,150);
-  return spots.filter(q=>q&&(!zone||dist(q,end)>zone+CFG.detourR)).map(q=>({...q,r:CFG.detourR,hit:false}));
+  return spots.filter((q,i)=>q&&dist(s,q)>CFG.detourR+10&&(!zone||dist(q,end)>zone+CFG.detourR)&&!spots.slice(0,i).some(o=>o&&dist(o,q)<CFG.detourR)).map(q=>({...q,r:CFG.detourR,hit:false}));
 }
 function detText(){
   const a=S.active,d=a&&a.det||[],skipped=d.filter(x=>x.skip).length;
@@ -484,7 +422,7 @@ function nearestCorner(p){
   if(da>db&&da>dc)a=-b-c;else if(db>dc)b=-a-c;
   return{q:a,r:b};
 }
-let tilePos=null,tileHome=null,tile=null;
+let tilePos=null,tileHome=null,tile=null,tileLeg=false;   // tileLeg: adding a leg to the journey
 const tileName=n=>n<2?'500 m':(n/2)+' km';
 function pickerMarkup(){
   const px=(q,r)=>({x:175+39*(q+r/2),y:155+39*r*ROW});
@@ -497,7 +435,12 @@ function pickerMarkup(){
     else dots+=`<circle cx="${p.x}" cy="${p.y}" r="${n?15:5}" fill="#b9c4bb"/>${n?text:''}`;
   }
   const v=toXY(tilePos,S.grid),c=toXY(cornerAt(tileHome.q,tileHome.r),S.grid),x=175+(v.x-c.x)*.078,y=155-(v.y-c.y)*.078;
-  return`<div class="map-heading"><div><strong>Choose a tile</strong><span class="map-subtitle">North is up. Numbers are 500 m steps. 🚶 is you.</span></div></div><svg class="map-art" viewBox="0 0 350 310" role="group" aria-label="Grid">${lines}${dots}<g class="here"><circle cx="${x}" cy="${y}" r="11" fill="#e3ad3c" stroke="#a34d32" stroke-width="2"/><text x="${x}" y="${y+4}" text-anchor="middle" font-size="12">🚶</text></g></svg>`;
+  let start='';
+  if(tileLeg&&S.journey){
+    const o=toXY(S.journey.origin,S.grid),hx=175+(o.x-c.x)*.078,hy=155-(o.y-c.y)*.078;
+    if(Math.hypot(hx-175,hy-155)<160)start=`<g class="here"><circle cx="${hx}" cy="${hy}" r="9" fill="#fff" stroke="#2F5D4C" stroke-width="2"/><text x="${hx}" y="${hy+3.5}" text-anchor="middle" font-size="10">🏠</text></g>`;
+  }
+  return`<div class="map-heading"><div><strong>Choose a tile</strong><span class="map-subtitle">North is up. Numbers are 500 m steps. 🚶 is you, 🏠 is your start.</span></div></div><svg class="map-art" viewBox="0 0 350 310" role="group" aria-label="Grid">${lines}${dots}<g class="here"><circle cx="${x}" cy="${y}" r="11" fill="#e3ad3c" stroke="#a34d32" stroke-width="2"/><text x="${x}" y="${y+4}" text-anchor="middle" font-size="12">🚶</text></g>${start}</svg>`;
 }
 function chooseTile(el){
   const q=+el.dataset.q,r=+el.dataset.r,c=cornerAt(tileHome.q+q,tileHome.r+r),d=dist(tilePos,c);
@@ -506,9 +449,12 @@ function chooseTile(el){
   $('#tileInfo').textContent=el.getAttribute('aria-label')+'. The corner is '+km(d)+' from you. About '+maxFor(d)+' pts, par '+Math.round(parFor(d)/60)+' min.';
 }
 const locError=e=>e&&e.code===1?'Location is blocked. Go to Settings › Privacy › Location Services › Safari Websites and allow it.':(e.message||'Something went wrong.');
-async function openTiles(){
-  S.key=$('#key').value.trim();save();$('#err').textContent='';
-  if(!S.key){$('#err').textContent='Add your Google key first. Open "Google Maps key" below and paste it in.';return;}
+async function openTiles(leg){
+  tileLeg=leg===true;
+  const from=tileLeg?'next':'home',err=$(tileLeg?'#nextErr':'#err');
+  if(!tileLeg)S.key=$('#key').value.trim();
+  save();err.textContent='';
+  if(!S.key){err.textContent=tileLeg?'A Google key is needed. Add it on the home screen.':'Add your Google key first. Open "Google Maps key" below and paste it in.';return;}
   show('busy');$('#busyMsg').textContent='Finding your location…';
   try{
     tilePos=await getFix();
@@ -518,7 +464,7 @@ async function openTiles(){
     show('tiles');
     const box=$('#journey-map');box.innerHTML=pickerMarkup();
     box.querySelectorAll('.corner').forEach(el=>{el.onclick=()=>chooseTile(el);el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();chooseTile(el);}};});
-  }catch(e){show('home');$('#err').textContent=locError(e);}
+  }catch(e){show(from);err.textContent=locError(e);}
 }
 // A walkable spot within the zone radius of the corner, or null.
 async function pickNear(s,c,streetView){
@@ -543,11 +489,13 @@ async function setOff(){
     usedFallback=false;
     const t=await pickNear(s,c,S.sv);
     if(!t)throw new Error('No walkable destination turned up near that corner. Try again or pick another tile.');
-    await makeActive(s,t,{n:1,origin:{lat:s.lat,lng:s.lng}},true,c);
+    const J=tileLeg&&S.journey;
+    await makeActive(s,t,J?{n:J.legs.length+1,origin:J.origin}:{n:1,origin:{lat:s.lat,lng:s.lng}},!J,c);
   }catch(e){S.active=null;save();show('tiles');$('#tileErr').textContent=locError(e);}
 }
 $('#tileGo').onclick=setOff;
-$('#tileBack').onclick=()=>{renderHome();show('home');};
+$('#tileBack').onclick=()=>{if(tileLeg){showNext();return;}renderHome();show('home');};
+$('#nextTiles').onclick=()=>openTiles(true);
 $('#gridReset').onclick=()=>{if(confirm('Reset the grid? It will be set again where you next choose a tile.')){delete S.grid;save();}};
 
 // Every round, walk home included, is built here so none can miss a setting. o overrides the defaults.
@@ -560,74 +508,25 @@ function newRound(s,t,o){
 
 async function makeActive(s,t,j,fresh,corner){
   const D=dist(s,t);
-  const zone=corner?CFG.gridZoneM:Math.max(CFG.zoneMinM,Math.round(D*CFG.zoneFrac)),zc=corner||(S.dest!=='pin'?dest(t,Math.random()*2*Math.PI,Math.random()*Math.max(0,Math.min(CFG.zoneOffsetFrac*zone,zone-CFG.svM-10))):t);
+  const zone=CFG.gridZoneM,zc=corner;
   if(S.sv&&t.pano)t.road=await roadDir(t.pano);
-  const det=await makeDetours(s,zc||t,S.dest==='zone'?zone:0),{par,max,m}=await plan(s,t,D,det);
+  const det=await makeDetours(s,zc,S.dest==='zone'?zone:0),{par,max,m}=await plan(s,t,D,det);
   if(fresh)S.journey={origin:j.origin,legs:[]};
   S.active=newRound(s,t,{fb:usedFallback,mode:S.dest==='pin'?'classic':'staged',dest:S.dest,sv:S.sv,noGuide:S.guide==='none',det,zone,zc,D,m,max,par,j});
   save();enterGame();
 }
 
 /* ---------- journey legs after the first ---------- */
-async function beginLeg(dir,D){
-  const J=S.journey,staged=S.sv;
-  if(!J||!J.legs.length)return;
-  $('#nextErr').textContent='';
-  if(!S.key){$('#nextErr').textContent='A Google key is needed. Add it on the home screen.';return;}
-  if(S.guide!=='none'&&S.dest!=='pin')askCompass();                      // the permission prompt must start from the tap
-  show('busy');$('#busyMsg').textContent='Finding your location…';
-  try{
-    const s=await getFix(),O=J.origin,dO=dist(O,s),b0=bearing(O,s),inside=dO<ORIGIN_MIN_M;
-    if(inside&&dir!=='further')throw new Error('You are within '+ORIGIN_MIN_M+' m of the start, so only Further makes sense.');
-    if(dir==='closer'&&D>=dO)throw new Error('You are only '+km(dO)+' from the start, so a '+km(D)+' leg cannot get closer. Pick a shorter distance.');
-    $('#busyMsg').textContent='Choosing a destination…';
-    usedFallback=false;
-    const segs=dir==='around'?trailSegs(s):null;
-    const mk=(axis,radial)=>({
-      axis,
-      accept:n=>(axis==null||angDiff(bearing(s,n),axis)<=WEDGE_HALF_DEG)&&(!radial||(radial==='out'?dist(O,n)>dO:dist(O,n)<dO)),
-      covered:segs?n=>isCovered(toXY(n,s),segs):null
-    });
-    let res=null,side=null,note='';
-    if(dir==='around'){
-      const sd=pickSide(D,b0,segs),axisOf=x=>b0+(x==='left'?-90:90);
-      const r1=await pickTarget(s,D,staged,mk(axisOf(sd.side),null));
-      if(r1&&!r1.overlapped){res=r1;side=sd.side;}
-      else{
-        const r2=await pickTarget(s,D,staged,mk(axisOf(sd.other),null));
-        if(r2&&!r2.overlapped){res=r2;side=sd.other;note='No new ground turned up on the less-covered side, so this leg goes the other way.';}
-        else if(r1){res=r1;side=sd.side;}
-        else if(r2){res=r2;side=sd.other;}
-      }
-      if(res&&res.overlapped)note=side!==sd.side?'No destination turned up on the less-covered side, so this leg goes the other way, over some ground you have already covered.':(sd.ov>OVERLAP_WARN?'Both sides overlap ground you have already covered, so this leg takes the less-covered side.':'Some overlap with ground you have already covered was unavoidable on this leg.');
-    }else{
-      res=await pickTarget(s,D,staged,dir==='further'?mk(inside?null:b0,'out'):mk(b0+180,'in'));
-    }
-    if(!res)throw new Error('No walkable destination turned up '+(dir==='around'?'around the start':dir==='closer'?'closer to the start':'further out')+' at that distance. Try another direction or distance.');
-    await makeActive(s,res.p,{n:J.legs.length+1,origin:O,dir,side,note});
-  }catch(e){
-    S.active=null;save();show('next');
-    $('#nextErr').textContent=e&&e.code===1?'Location is blocked. Go to Settings › Privacy › Location Services › Safari Websites and allow it.':(e.message||'Something went wrong.');
-  }
-}
-let jDir=null;
 function showNext(){
   const J=S.journey;if(!J||!J.legs.length)return;
-  const last=J.legs[J.legs.length-1],dO=dist(J.origin,last.end),inside=dO<ORIGIN_MIN_M;
-  jDir=null;$('#nextErr').textContent='';
-  $('#nextInfo').innerHTML='Leg '+(J.legs.length+1)+'. Your last leg ended '+(inside?'at the start':'<b>'+km(dO)+' '+pt(bearing(J.origin,last.end))+'</b> of the start')+'.<br>'+(inside?'':'<span id="backT">Estimating the walk back…</span><br>')+'Choose a direction, then a distance. The leg begins from wherever you are standing.';
-  document.querySelectorAll('#dirSeg button').forEach(b=>{b.classList.remove('on');b.disabled=inside&&b.dataset.dir!=='further';});
-  const near=dO<=TIERS[0].m,cl=$('#dirSeg [data-dir=closer]');cl.disabled=inside||near;cl.querySelector('span').textContent=near?'Too close to home':'Back toward the start';
-  $('#nextTiers').innerHTML=TIERS.map(t=>`<button class="tier" data-m="${t.m}"><b>${t.name} · ${km(t.m)}</b><span>about ${maxFor(t.m)} pts · par ${Math.round(parFor(t.m)/60)} min</span></button>`).join('');
-  document.querySelectorAll('#nextTiers .tier').forEach(b=>b.onclick=()=>{if(!jDir){$('#nextErr').textContent='Choose a direction first.';return;}beginLeg(jDir,+b.dataset.m);});
+  const last=J.legs[J.legs.length-1],dO=dist(J.origin,last.end),inside=dO<100;
+  $('#nextErr').textContent='';
+  $('#nextInfo').innerHTML='Leg '+(J.legs.length+1)+'. Your last leg ended '+(inside?'at the start':'<b>'+km(dO)+' '+pt(bearing(J.origin,last.end))+'</b> of the start')+'.<br>'+(inside?'':'<span id="backT">Estimating the walk back…</span><br>')+'Choose a tile. The leg begins from wherever you are standing.';
   $('#nextHome').hidden=dO<60;
   if(!inside)plan(last.end,J.origin,dO).then(p=>{const el=$('#backT');if(el)el.innerHTML='Walking back is '+(p.m?'<b>'+km(p.m)+'</b>, ':'')+'about <b>'+Math.round((p.raw||p.par/CFG.parMult)/60)+' min</b>'+(estErr.startsWith('Routes')?' (rough estimate).':' (Google Maps).');});
   $('#nextHome').onclick=()=>beginHome({j:{origin:J.origin}});
   show('next');
 }
-$('#dirSeg').onclick=e=>{const b=e.target.closest('button');if(!b||b.disabled)return;jDir=b.dataset.dir;$('#nextErr').textContent='';document.querySelectorAll('#dirSeg button').forEach(x=>x.classList.toggle('on',x===b));
-  const J=S.journey,dO=dist(J.origin,J.legs[J.legs.length-1].end);
-  document.querySelectorAll('#nextTiers .tier').forEach(t=>t.disabled=jDir==='closer'&&+t.dataset.m>=dO);};
 $('#nextBack').onclick=()=>{renderHome();show('home');};
 $('#contBtn').onclick=showNext;
 $('#nextBtn').onclick=showNext;
@@ -689,9 +588,9 @@ function enterGame(){
   $('#lockNote').textContent=a.home?'This ends by itself when you get home. If your phone was locked, open it on arrival.':'You can lock your phone while you walk. Open it to check, and tap Log when you arrive.';
   panoFor=null;pano=null;panoOK=false;
   $('#svPano').innerHTML='';$('#svPano').style.display='none';$('#sv').style.display='block';$('#sv').removeAttribute('src');
-  const legLbl=a.j&&a.j.n>1?'Leg '+a.j.n+' · '+({closer:'Closer',further:'Further',around:'Around ('+(a.j.side==='left'?'counterclockwise':'clockwise')+')'}[a.j.dir])+' · ':'';
+  const legLbl=a.j&&a.j.n>1?'Leg '+a.j.n+' · ':'';
   $('#gMax').textContent=(a.home?'Walk home · ':legLbl)+a.max+' pts max';
-  const ln=$('#legNote');ln.textContent=[a.j&&a.j.note,a.fb&&'OpenStreetMap was unavailable, so Google chose the spots. Expect fewer park paths.'].filter(Boolean).join(' ');ln.hidden=!ln.textContent;
+  const ln=$('#legNote');ln.textContent=[a.fb&&'OpenStreetMap was unavailable, so Google chose the spots. Expect fewer park paths.'].filter(Boolean).join(' ');ln.hidden=!ln.textContent;
   $('#gDist').textContent=(a.m?km(a.m)+' walk':km(a.D)+' straight')+' · par '+fmt(a.par);
   setStage(a.stage);
   gm=null;$('#gmap').innerHTML='';setFollow(false);
@@ -891,7 +790,7 @@ function renderHome(){
   if(cont)$('#contBtn').textContent='Continue journey · leg '+(J.legs.length+1);
   if(cont)walkText($('#contBtn'),J.legs[J.legs.length-1].end,J.origin,d=>'Continue journey · leg '+(J.legs.length+1)+' · '+d+' walk to start');
   $('#tiers').innerHTML='<button class="primary" id="tilesBtn" type="button">Choose a tile</button>';
-  $('#tilesBtn').onclick=openTiles;
+  $('#tilesBtn').onclick=()=>openTiles();
   const h=$('#hist'),n=S.history.length;
   h.hidden=!n;
   h.innerHTML=n?`<h2>Total ${S.history.reduce((t,e)=>t+(e.legs?sum(e,'score'):e.score),0)} pts over ${n} journey${n>1?'s':''}</h2>`+S.history.slice(0,allHist?50:6).map((e,i)=>`<div data-i="${i}"><span>${day(e)} · ${e.legs?legCount(e)+' · '+km(sum(e,'dist'))+' · '+fmt(sum(e,'used'))+' ›':km(e.D)+' · earlier round'}</span><b>${e.legs?sum(e,'score'):e.score}</b></div>`).join('')+(n>6&&!allHist?'<button class="quiet" id="more">Show all</button>':''):'';

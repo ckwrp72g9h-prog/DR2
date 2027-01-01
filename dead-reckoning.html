@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Dead Reckoning">
+<meta name="theme-color" content="#F4F5F0">
+<title>Dead Reckoning</title>
+<meta name="description" content="A walking navigation game: reach a hidden destination using only a map, a compass and your sense of direction.">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<section class="screen" id="settings"><div class="pad"><div class="head"><h1>Settings</h1><button class="quiet" id="setBack" type="button">Done</button></div>
+<div id="fields"></div><div id="keySlot"><details id="keyBox"><summary>Google Maps key</summary>
+      <input id="key" placeholder="Paste Google API key" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <input id="mapId" placeholder="Map ID (needed to rotate the map)" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <button class="quiet" id="testKey" type="button">Test the key</button>
+      <div id="keyTestPano" hidden></div>
+      <iframe id="keyTest" hidden title="Street View key test"></iframe>
+      <p id="keyTestMsg"></p><p id="keyApiMsg" role="alert"></p>
+      <p>Needed for all modes. Stored on this phone. The test shows the same compass-locked view the game uses.</p>
+    </details></div><button class="quiet" id="setReset" type="button">Reset all settings</button><button class="quiet" id="gridReset" type="button">Reset grid anchor</button></div></section>
+<section class="screen" id="setup"><div class="pad"><div class="head"><h1>Custom round</h1><button class="quiet" id="setupDone" type="button">Done</button></div><div id="opts"></div></div></section>
+<section class="screen on" id="home"><div class="pad">
+<div class="head"><h1>Dead Reckoning</h1><button class="icon" id="setOpen" type="button" aria-label="Settings">⚙</button></div>
+<div id="keyHome"></div>
+<div id="contBox" hidden><button class="secondary" id="contBtn" type="button"></button><p class="note">Or start a new journey:</p></div>
+<div class="seg" id="seg"><button data-mode="classic">Classic</button><button data-mode="staged">Staged</button><button data-mode="custom">Custom</button></div>
+<button class="sum" id="setupOpen" type="button"></button>
+<p id="err" role="alert"></p><div id="tiers"></div>
+<div class="hist" id="hist" hidden></div>
+<details><summary>How to play</summary><p>Walk to the destination without seeing where you are. You score more the closer you finish, less if you are slower than par, and a bonus if you beat it. You can lock your phone while you walk. Take a break stops the clock at no cost; return to the same spot to carry on.</p></details>
+<p class="note">Paths © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></p><p class="note" id="build"></p>
+</div></section>
+
+<section class="screen" id="tiles">
+  <div class="top"><h2>Choose a tile</h2><button class="quiet" id="tileBack" type="button">Back</button></div>
+  <div id="journey-map"></div>
+  <div class="foot">
+    <p class="note" id="tileInfo" role="status"></p>
+    <p id="tileErr" role="alert"></p>
+    <button class="primary" id="tileGo" type="button" disabled>Set off</button>
+  </div>
+</section>
+
+<section class="screen" id="next">
+  <div class="pad">
+    <h1>Next leg</h1>
+    <p class="sub" id="nextInfo"></p>
+    <p id="nextErr" role="alert"></p>
+    <button class="primary" id="nextTiles" type="button">Choose a tile</button>
+    <button class="secondary" id="nextHome" type="button">Walk home</button>
+    <button class="quiet" id="nextBack" type="button">Back</button>
+  </div>
+</section>
+
+<section class="screen" id="busy">
+  <div class="spin"></div>
+  <div id="busyMsg">Finding your location…</div>
+</section>
+
+<section class="screen" id="game">
+  <div class="top">
+    <div id="clock">0:00</div>
+    <div class="meta"><b id="gMax"></b><br><span id="gDist"></span><br><span id="gps">GPS: waiting</span></div>
+  </div>
+  <div class="note" id="detStat" role="status"></div><button class="quiet" id="skipBtn" type="button" hidden>Skip remaining detours</button><div class="map" id="gmap"></div>
+  <div class="map dr" id="dr">
+    <p id="drText"></p>
+    <div class="dial"><span class="n" id="north">N</span><div class="needle" id="needle"></div></div>
+    <div id="readout"><div id="dist"></div><div class="light" id="light" hidden></div></div>
+    <div class="note" id="hdg"></div>
+    <button class="quiet" id="compassBtn">Enable compass</button>
+    <button class="quiet" id="guideBtn"></button>
+  </div>
+  <div class="map sv" id="svBox">
+    <div class="note" id="svNote"></div>
+    <button class="quiet" id="lockBtn" hidden></button>
+    <div id="svPano"></div>
+    <iframe id="sv" title="Street View of the destination" allowfullscreen referrerpolicy="origin-when-cross-origin"></iframe>
+  </div>
+  <div class="foot">
+    <div class="pair"><button class="primary" id="logBtn">Log my position</button><button class="secondary" id="brkBtn" type="button">Take a break</button></div>
+    <div class="links"><div id="rot"><button class="quiet" id="northBtn" type="button">North up</button> <button class="quiet" id="followBtn" type="button">Follow compass: off</button></div><button class="quiet" id="resetView">Reset map view</button>
+    <button class="quiet" id="quitBtn">Abandon round</button></div>
+    <div class="note" id="noTurn" hidden>Add a map ID in Settings to rotate the map.</div>
+    <div class="note" id="legNote" hidden></div>
+    <div class="note" id="lockNote"></div><p class="note">Paths © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></p>
+  </div>
+</section>
+
+<section class="screen" id="brk"><div class="pad">
+  <h1>On a break</h1><p class="sub">The clock is stopped at <b id="bClock"></b>. Return to your break circle to carry on.</p>
+  <div class="dial" id="bDial"><span class="n" id="bNorth">N</span><div class="needle" id="bNeedle"></div></div>
+  <p id="bWhere" role="status" style="font-size:28px;font-weight:700;margin-bottom:6px"></p><p class="note" id="bAcc" style="margin-bottom:24px"></p>
+  <button class="secondary" id="bCompass" type="button" style="margin-bottom:8px">Enable compass</button>
+  <button class="primary" id="bResume" type="button">Resume</button><button class="quiet" id="bEnd" type="button">End journey</button>
+</div></section>
+
+<section class="screen" id="trip">
+  <div class="score"><p id="tHead"></p></div>
+  <div class="map" id="tmap"></div>
+  <div class="pad hist" id="tLegs" style="max-height:35vh;overflow:auto;flex:none"></div>
+  <div class="foot"><button class="secondary" id="tBack">Back</button><p class="note">Paths © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></p></div>
+</section>
+
+<section class="screen" id="result">
+  <div class="score">
+    <div class="big"><span id="rScore"></span> <small id="rMax"></small></div>
+    <p id="rLine"></p><p id="rDet"></p>
+  </div>
+  <div class="map" id="rmap"></div>
+  <div class="foot"><button class="primary" id="nextBtn">Next leg · choose a tile</button><button class="primary" id="homeBtn">Walk home</button><button class="secondary" id="again">Play again</button><p class="note">Paths © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></p></div>
+</section>
+
+<script src="script.js"></script>
+<script src="globe.js"></script>
+</body>
+</html>
