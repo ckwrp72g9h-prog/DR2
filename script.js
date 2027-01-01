@@ -32,7 +32,7 @@ const LIVE_STALE_MS=15000;         // the live distance shows "..." if the fix i
 const GAP_MS=60000;                // a pause in tracking longer than this is drawn dotted on the result map
 const DECL=12.7;                   // magnetic declination for Sydney, degrees east (drifts slowly)
 const KEY='deadreckoning.v1';
-const BUILD='25';
+const BUILD='26';
 
 /* ---------- helpers ---------- */
 const $=s=>document.querySelector(s);
@@ -101,7 +101,7 @@ async function panoAt(p){
   if(!/^©\s*(\d{4}\s*)?Google\b/.test(j.copyright||''))return null;
   return{lat:j.location.lat,lng:j.location.lng,pano:j.pano_id};
 }
-const PATHS='[highway~"^(footway|pedestrian|residential|living_street|path|tertiary|unclassified|cycleway)$"][access!~"private|no"]';
+const PATHS='[highway~"^(footway|pedestrian|residential|living_street|path|tertiary|unclassified|cycleway|track|steps)$"][access!~"private|no"]';
 let usedFallback=false;
 // Nearest walkable spot to each raw point (or null): OpenStreetMap, else the end of a Google walking route.
 async function snap(s,raw,around,max){
@@ -464,8 +464,41 @@ async function openTiles(leg){
     show('tiles');
     const box=$('#journey-map');box.innerHTML=pickerMarkup();
     box.querySelectorAll('.corner').forEach(el=>{el.onclick=()=>chooseTile(el);el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();chooseTile(el);}};});
+    checkCorners();
   }catch(e){show(from);err.textContent=locError(e);}
 }
+// Saved per corner in S.walk: 1 = a path within the zone radius, 0 = none, missing = unchecked.
+const cornerKey=el=>(tileHome.q+ +el.dataset.q)+','+(tileHome.r+ +el.dataset.r);
+function markCorners(){
+  document.querySelectorAll('.corner').forEach(el=>{
+    if(S.walk?.[cornerKey(el)]!==0)return;
+    // keeps the "corner" class, which globe.js uses to position it
+    if(el.classList.contains('sel')){tile=null;$('#tileGo').disabled=true;$('#tileInfo').textContent='That corner has no path. Tap another.';}
+    el.classList.remove('sel');el.onclick=el.onkeydown=null;el.style.cursor='default';
+    el.setAttribute('tabindex','-1');el.setAttribute('aria-disabled','true');el.setAttribute('aria-label','No path');
+    const c=el.querySelector('circle');c.setAttribute('fill','#b9c4bb');c.setAttribute('stroke','none');
+    el.querySelector('text').textContent='✕';
+  });
+}
+async function checkCorners(){
+  markCorners();
+  const grid=S.grid,todo=[...document.querySelectorAll('.corner')]
+    .map(el=>({key:cornerKey(el),p:cornerAt(...cornerKey(el).split(',').map(Number))}))
+    .filter(c=>S.walk?.[c.key]===undefined);
+  if(!todo.length)return;
+  const info=t=>{if(!tile)$('#tileInfo').textContent=t;};
+  info('Tap a numbered corner. Checking for paths…');
+  try{
+    const j=await overpass('[out:json][timeout:25];'+todo.map(({p})=>`way(around:${CFG.gridZoneM},${p.lat},${p.lng})${PATHS};out count;`).join(''));
+    const counts=(j.elements||[]).filter(e=>e.type==='count');
+    if(j.remark||counts.length!==todo.length)throw new Error('incomplete');
+    if(S.grid!==grid)return;   // the grid was reset while waiting
+    S.walk=S.walk||{};
+    todo.forEach((c,i)=>{S.walk[c.key]=+counts[i].tags.ways>0?1:0;});
+    save();info('Tap a numbered corner.');markCorners();
+  }catch(e){info('Tap a numbered corner. Paths could not be checked.');}
+}
+
 // A walkable spot within the zone radius of the corner, or null.
 async function pickNear(s,c,streetView){
   const rad0=CFG.gridZoneM,fits=p=>dist(c,p)<=rad0&&dist(s,p)>100;
@@ -496,7 +529,7 @@ async function setOff(){
 $('#tileGo').onclick=setOff;
 $('#tileBack').onclick=()=>{if(tileLeg){showNext();return;}renderHome();show('home');};
 $('#nextTiles').onclick=()=>openTiles(true);
-$('#gridReset').onclick=()=>{if(confirm('Reset the grid? It will be set again where you next choose a tile.')){delete S.grid;save();}};
+$('#gridReset').onclick=()=>{if(confirm('Reset the grid? It will be set again where you next choose a tile.')){delete S.grid;delete S.walk;save();}};
 
 // Every round, walk home included, is built here so none can miss a setting. o overrides the defaults.
 function newRound(s,t,o){
