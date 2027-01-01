@@ -1,0 +1,1 @@
+When you upload new files make sure the main is called index.html so it overrides the right file.

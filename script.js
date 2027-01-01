@@ -17,6 +17,7 @@ const CFG={
   svM:50, breakM:20,                          // Street View unlocks inside this distance
   panoM:40,
   gridStepM:500, gridZoneM:150,   // grid spacing; zone radius round a chosen corner                        // a destination may move this far to sit on Street View imagery
+  leaveM:50,                       // Fixed/Shown: set off within this distance of your corner's path point
   homeArriveM:30, homeAccM:30,     // walk home finishes itself: distance and GPS accuracy needed
   lightRedM:150, lightGreenM:75,   // light: red beyond the first, green inside the second, else orange
   blinkFastMs:350, blinkSlowMs:1800, blinkSolidM:12 // under about 3 flashes a second
@@ -32,7 +33,7 @@ const LIVE_STALE_MS=15000;         // the live distance shows "..." if the fix i
 const GAP_MS=60000;                // a pause in tracking longer than this is drawn dotted on the result map
 const DECL=12.7;                   // magnetic declination for Sydney, degrees east (drifts slowly)
 const KEY='deadreckoning.v1';
-const BUILD='26';
+const BUILD='31';
 
 /* ---------- helpers ---------- */
 const $=s=>document.querySelector(s);
@@ -422,17 +423,15 @@ function nearestCorner(p){
   if(da>db&&da>dc)a=-b-c;else if(db>dc)b=-a-c;
   return{q:a,r:b};
 }
-let tilePos=null,tileHome=null,tile=null,tileLeg=false;   // tileLeg: adding a leg to the journey
+let tilePos=null,tileHome=null,tile=null,tileLeg=false,tileKey=null;   // tileLeg: adding a leg to the journey
 const tileName=n=>n<2?'500 m':(n/2)+' km';
 function pickerMarkup(){
   const px=(q,r)=>({x:175+39*(q+r/2),y:155+39*r*ROW});
   let lines='',dots='';
-  for(const[q,r]of DIRS){const e=px(q*4,r*4);lines+=`<path d="M175 155L${e.x} ${e.y}" class="route-line"/>`;}
   for(let q=-4;q<=4;q++)for(let r=-4;r<=4;r++){
     const n=Math.max(Math.abs(q),Math.abs(r),Math.abs(q+r));if(n>4)continue;
     const p=px(q,r),text=`<text x="${p.x}" y="${p.y+4}" text-anchor="middle" font-size="11" font-weight="700" fill="#20372e">${n||''}</text>`;
-    if(n&&(!q||!r||!(q+r)))dots+=`<g class="corner" role="button" tabindex="0" data-q="${q}" data-r="${r}" aria-label="${tileName(n)} ${DIR_NAME[DIRS.findIndex(d=>d[0]*n===q&&d[1]*n===r)]}" style="cursor:pointer"><circle cx="${p.x}" cy="${p.y}" r="15" fill="#fff" stroke="#a34d32" stroke-width="2"/>${text}</g>`;
-    else dots+=`<circle cx="${p.x}" cy="${p.y}" r="${n?15:5}" fill="#b9c4bb"/>${n?text:''}`;
+    if(n&&(!q||!r||!(q+r)))dots+=`<g class="corner" role="button" tabindex="0" data-q="${q}" data-r="${r}" aria-label="${tileName(n)} ${DIR_NAME[DIRS.findIndex(d=>d[0]*n===q&&d[1]*n===r)]}" style="cursor:pointer"><circle cx="${p.x}" cy="${p.y}" r="13" fill="#fff" stroke="#a34d32" stroke-width="2"/>${text}</g>`;
   }
   const v=toXY(tilePos,S.grid),c=toXY(cornerAt(tileHome.q,tileHome.r),S.grid),x=175+(v.x-c.x)*.078,y=155-(v.y-c.y)*.078;
   let start='';
@@ -440,9 +439,12 @@ function pickerMarkup(){
     const o=toXY(S.journey.origin,S.grid),hx=175+(o.x-c.x)*.078,hy=155-(o.y-c.y)*.078;
     if(Math.hypot(hx-175,hy-155)<160)start=`<g class="here"><circle cx="${hx}" cy="${hy}" r="9" fill="#fff" stroke="#2F5D4C" stroke-width="2"/><text x="${hx}" y="${hy+3.5}" text-anchor="middle" font-size="10">🏠</text></g>`;
   }
-  return`<div class="map-heading"><div><strong>Choose a tile</strong><span class="map-subtitle">North is up. Numbers are 500 m steps. 🚶 is you, 🏠 is your start.</span></div></div><svg class="map-art" viewBox="0 0 350 310" role="group" aria-label="Grid">${lines}${dots}<g class="here"><circle cx="${x}" cy="${y}" r="11" fill="#e3ad3c" stroke="#a34d32" stroke-width="2"/><text x="${x}" y="${y+4}" text-anchor="middle" font-size="12">🚶</text></g>${start}</svg>`;
+  return`<div class="map-heading"><div><strong>Choose a tile</strong><span class="map-subtitle">North is up. Numbers are 500 m steps. The yellow dot is you, 🏠 is your start.</span></div></div><svg class="map-art" viewBox="0 0 350 310" role="group" aria-label="Grid">${lines}${dots}<g class="here"><circle cx="${x}" cy="${y}" r="9" fill="#e3ad3c" stroke="#fff" stroke-width="3"/></g>${start}</svg>`;
 }
+// Fixed/Shown: a visible pin at the closest path point to the corner.
+const isFixed=()=>S.dest==='pin'&&!S.sv&&!S.det;
 function chooseTile(el){
+  tileKey=cornerKey(el);
   const q=+el.dataset.q,r=+el.dataset.r,c=cornerAt(tileHome.q+q,tileHome.r+r),d=dist(tilePos,c);
   tile=c;$('#tileErr').textContent='';$('#tileGo').disabled=false;
   document.querySelectorAll('.corner').forEach(x=>x.classList.toggle('sel',x===el));
@@ -459,19 +461,20 @@ async function openTiles(leg){
   try{
     tilePos=await getFix();
     if(!S.grid){S.grid={lat:tilePos.lat,lng:tilePos.lng};save();}
-    tileHome=nearestCorner(tilePos);tile=null;
+    tileHome=isFixed()&&S.at?{...S.at}:nearestCorner(tilePos);tile=null;
     $('#tileGo').disabled=true;$('#tileErr').textContent='';$('#tileInfo').textContent='Tap a numbered corner.';
     show('tiles');
     const box=$('#journey-map');box.innerHTML=pickerMarkup();
     box.querySelectorAll('.corner').forEach(el=>{el.onclick=()=>chooseTile(el);el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();chooseTile(el);}};});
     checkCorners();
+    setTimeout(()=>window.tileMap?.(box,cornerAt(tileHome.q,tileHome.r)),0);   // after globe.js has set up
   }catch(e){show(from);err.textContent=locError(e);}
 }
-// Saved per corner in S.walk: 1 = a path within the zone radius, 0 = none, missing = unchecked.
+// Saved per corner in S.spot: the closest path point within the zone radius, 0 = none, missing = unchecked.
 const cornerKey=el=>(tileHome.q+ +el.dataset.q)+','+(tileHome.r+ +el.dataset.r);
 function markCorners(){
   document.querySelectorAll('.corner').forEach(el=>{
-    if(S.walk?.[cornerKey(el)]!==0)return;
+    if(S.spot?.[cornerKey(el)]!==0)return;
     // keeps the "corner" class, which globe.js uses to position it
     if(el.classList.contains('sel')){tile=null;$('#tileGo').disabled=true;$('#tileInfo').textContent='That corner has no path. Tap another.';}
     el.classList.remove('sel');el.onclick=el.onkeydown=null;el.style.cursor='default';
@@ -480,22 +483,36 @@ function markCorners(){
     el.querySelector('text').textContent='✕';
   });
 }
+// Closest point to c on any of the paths (along each segment, not only at its nodes), within max metres.
+function closestOnPaths(c,ways,max){
+  let best=0,bd=max;
+  for(const w of ways){
+    const g=(w.geometry||[]).filter(Boolean).map(p=>toXY({lat:p.lat,lng:p.lon},c));
+    for(let i=0;i<g.length;i++){
+      const u=g[i],v=g[i+1]||u,dx=v.x-u.x,dy=v.y-u.y,len=dx*dx+dy*dy;
+      const t=len?Math.max(0,Math.min(1,-(u.x*dx+u.y*dy)/len)):0,x=u.x+dx*t,y=u.y+dy*t,d=Math.hypot(x,y);
+      if(d<=bd){bd=d;best={x,y};}
+    }
+  }
+  if(!best)return 0;
+  const deg=180/Math.PI/6371000;
+  return{lat:+(c.lat+best.y*deg).toFixed(6),lng:+(c.lng+best.x*deg/Math.cos(rad(c.lat))).toFixed(6)};
+}
 async function checkCorners(){
   markCorners();
   const grid=S.grid,todo=[...document.querySelectorAll('.corner')]
     .map(el=>({key:cornerKey(el),p:cornerAt(...cornerKey(el).split(',').map(Number))}))
-    .filter(c=>S.walk?.[c.key]===undefined);
+    .filter(c=>S.spot?.[c.key]===undefined);
   if(!todo.length)return;
   const info=t=>{if(!tile)$('#tileInfo').textContent=t;};
   info('Tap a numbered corner. Checking for paths…');
   try{
-    const j=await overpass('[out:json][timeout:25];'+todo.map(({p})=>`way(around:${CFG.gridZoneM},${p.lat},${p.lng})${PATHS};out count;`).join(''));
-    const counts=(j.elements||[]).filter(e=>e.type==='count');
-    if(j.remark||counts.length!==todo.length)throw new Error('incomplete');
+    const j=await overpass('[out:json][timeout:25];('+todo.map(({p})=>`way(around:${CFG.gridZoneM},${p.lat},${p.lng})${PATHS};`).join('')+');out geom;');
+    if(j.remark||!j.elements)throw new Error('incomplete');
     if(S.grid!==grid)return;   // the grid was reset while waiting
-    S.walk=S.walk||{};
-    todo.forEach((c,i)=>{S.walk[c.key]=+counts[i].tags.ways>0?1:0;});
-    save();info('Tap a numbered corner.');markCorners();
+    S.spot=S.spot||{};
+    todo.forEach(c=>{S.spot[c.key]=closestOnPaths(c.p,j.elements,CFG.gridZoneM);});
+    delete S.walk;save();info('Tap a numbered corner.');markCorners();
   }catch(e){info('Tap a numbered corner. Paths could not be checked.');}
 }
 
@@ -517,19 +534,23 @@ async function setOff(){
   if(S.guide!=='none'&&S.dest!=='pin')askCompass();          // the permission prompt must start from the tap
   show('busy');$('#busyMsg').textContent='Finding your location…';
   try{
-    const s=await getFix();
+    const s=await getFix(),fixed=isFixed(),key=tileKey;
+    const from=fixed&&S.at?S.spot?.[S.at.q+','+S.at.r]:null;
+    if(from&&dist(s,from)>CFG.leaveM)throw new Error('Get within '+CFG.leaveM+' m of your corner before setting off. It is '+km(dist(s,from))+' '+pt(bearing(s,from))+' of you (GPS ±'+Math.round(s.acc)+' m).');
     $('#busyMsg').textContent='Choosing a destination…';
     usedFallback=false;
-    const t=await pickNear(s,c,S.sv);
+    if(fixed&&S.spot?.[key]===undefined)await checkCorners();
+    if(fixed&&S.spot?.[key]===undefined)throw new Error('Paths could not be checked. Try again.');
+    const t=fixed?S.spot[key]:await pickNear(s,c,S.sv);
     if(!t)throw new Error('No walkable destination turned up near that corner. Try again or pick another tile.');
     const J=tileLeg&&S.journey;
-    await makeActive(s,t,J?{n:J.legs.length+1,origin:J.origin}:{n:1,origin:{lat:s.lat,lng:s.lng}},!J,c);
+    await makeActive(s,t,J?{n:J.legs.length+1,origin:J.origin}:{n:1,origin:{lat:s.lat,lng:s.lng}},!J,c,fixed?key:null);
   }catch(e){S.active=null;save();show('tiles');$('#tileErr').textContent=locError(e);}
 }
 $('#tileGo').onclick=setOff;
 $('#tileBack').onclick=()=>{if(tileLeg){showNext();return;}renderHome();show('home');};
 $('#nextTiles').onclick=()=>openTiles(true);
-$('#gridReset').onclick=()=>{if(confirm('Reset the grid? It will be set again where you next choose a tile.')){delete S.grid;delete S.walk;save();}};
+$('#gridReset').onclick=()=>{if(confirm('Reset the grid? It will be set again where you next choose a tile.')){delete S.grid;delete S.walk;delete S.spot;delete S.at;save();}};
 
 // Every round, walk home included, is built here so none can miss a setting. o overrides the defaults.
 function newRound(s,t,o){
@@ -539,13 +560,14 @@ function newRound(s,t,o){
   return a;
 }
 
-async function makeActive(s,t,j,fresh,corner){
+async function makeActive(s,t,j,fresh,corner,key){
   const D=dist(s,t);
   const zone=CFG.gridZoneM,zc=corner;
   if(S.sv&&t.pano)t.road=await roadDir(t.pano);
   const det=await makeDetours(s,zc,S.dest==='zone'?zone:0),{par,max,m}=await plan(s,t,D,det);
-  if(fresh)S.journey={origin:j.origin,legs:[]};
-  S.active=newRound(s,t,{fb:usedFallback,mode:S.dest==='pin'?'classic':'staged',dest:S.dest,sv:S.sv,noGuide:S.guide==='none',det,zone,zc,D,m,max,par,j});
+  // at: the corner the journey started from, restored after walking home
+  if(fresh)S.journey={origin:j.origin,legs:[],at:S.at||tileHome};
+  S.active=newRound(s,t,{fb:usedFallback,mode:S.dest==='pin'?'classic':'staged',dest:S.dest,sv:S.sv,noGuide:S.guide==='none',det,zone,zc,D,m,max,par,j,corner:key});
   save();enterGame();
 }
 
@@ -752,6 +774,10 @@ async function finish(reason){
   const mult=a.timed===false?1:timeMult(used,a.par,a.limit,c.latePenalty);
   const s0=Math.round(base*mult*keep),under=a.timed!==false&&!stale&&used<=a.par&&(!a.home||reason==='arrived'),rate=perfect&&under?c.bothBonus:perfect?c.perfectBonus:under?c.timeBonus:0,bonus=Math.round(s0*rate);
   const r={...a,byRoute,end:a.last,E,used,mult,score:s0+bonus,bonus,rate,perfect,under,lineM:CFG.lineM,full:Math.round(base*mult),missed,reason,stale,finishedAt:at};
+  // The corner you last travelled to. Other modes clear it.
+  const[q,rr]=(a.corner||'').split(',').map(Number);
+  const at_=a.home?S.journey?.at:a.corner&&{q,r:rr};
+  if(at_)S.at=at_;else delete S.at;
   if(a.home&&S.journey){r.trail=S.journey.legs;r.jid=S.journey.id;S.journey=null;}
   const id=(a.home?r.jid:S.journey&&(S.journey.id=S.journey.id||a.startedAt))||a.startedAt;
   let h=S.history.find(x=>x.legs&&x.id===id);
